@@ -51,11 +51,15 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -318,6 +322,42 @@ class AidsToNavigationControllerTest {
         // Perform the MVC request
         this.mockMvc.perform(delete("/api/atons/{id}", this.existingAidsToNavigation.getId()))
                 .andExpect(status().isNotFound());
+    }
+
+    /**
+     * Test that we can delete multiple Aids to Navigation in one go, and that
+     * a dataset affected by many of them is only updated once.
+     */
+    @Test
+    void testDeleteMultipleAidsToNavigation() throws Exception {
+        final S201Dataset dataset = new S201Dataset();
+        dataset.setUuid(UUID.randomUUID());
+        doReturn(this.aidsToNavigationList.subList(1, 4)).when(this.aidsToNavigationService).deleteAll(any());
+        doReturn(new PageImpl<>(List.of(dataset))).when(this.datasetService).findAll(any(), any(), any(), any(), any(), any());
+
+        // Perform the MVC request
+        this.mockMvc.perform(delete("/api/atons").param("ids", "1,2,3"))
+                .andExpect(status().isOk());
+
+        // Verify the deletion and that the dataset was updated only once
+        verify(this.aidsToNavigationService, times(1))
+                .deleteAll(List.of(BigInteger.ONE, BigInteger.TWO, BigInteger.valueOf(3)));
+        verify(this.datasetService, times(1)).save(dataset);
+    }
+
+    /**
+     * Test that if any of the Aids to Navigation to be deleted is NOT found,
+     * an HTTP NOT_FOUND response will be returned and no dataset is updated.
+     */
+    @Test
+    void testDeleteMultipleAidsToNavigationNotFound() throws Exception {
+        doThrow(DataNotFoundException.class).when(this.aidsToNavigationService).deleteAll(any());
+
+        // Perform the MVC request
+        this.mockMvc.perform(delete("/api/atons").param("ids", "1,2"))
+                .andExpect(status().isNotFound());
+
+        verify(this.datasetService, never()).save(any());
     }
 
 }

@@ -500,4 +500,47 @@ class AidsToNavigationServiceTest {
         );
     }
 
+    /**
+     * Test that we can delete multiple Aids to Navigation, where repeated IDs
+     * and entries already removed through a cascade are only deleted once.
+     */
+    @Test
+    void testDeleteAll() {
+        final AidsToNavigation first = this.aidsToNavigationList.get(1);
+        final AidsToNavigation cascaded = this.aidsToNavigationList.get(2);
+        doReturn(Optional.of(first)).when(this.aidsToNavigationRepo).findById(first.getId());
+        doReturn(Optional.of(cascaded)).when(this.aidsToNavigationRepo).findById(cascaded.getId());
+        doReturn(true).when(this.entityManager).contains(first);
+        doReturn(false).when(this.entityManager).contains(cascaded);
+
+        // Perform the service call
+        final List<AidsToNavigation> result = this.aidsToNavigationService.deleteAll(
+                List.of(first.getId(), cascaded.getId(), first.getId()));
+
+        // Verify the result and the repository calls
+        assertEquals(2, result.size());
+        assertSame(first, result.get(0));
+        assertSame(cascaded, result.get(1));
+        verify(this.aidsToNavigationRepo, times(1)).delete(any());
+    }
+
+    /**
+     * Test that if any of the Aids to Navigation to be deleted does not exist,
+     * a DataNotFoundException will be thrown and nothing will be deleted.
+     */
+    @Test
+    void testDeleteAllNotFound() {
+        final AidsToNavigation first = this.aidsToNavigationList.get(1);
+        final AidsToNavigation missing = this.aidsToNavigationList.get(2);
+        doReturn(Optional.of(first)).when(this.aidsToNavigationRepo).findById(first.getId());
+        doReturn(Optional.empty()).when(this.aidsToNavigationRepo).findById(missing.getId());
+
+        // Perform the service call
+        assertThrows(DataNotFoundException.class, () ->
+                this.aidsToNavigationService.deleteAll(List.of(first.getId(), missing.getId()))
+        );
+
+        verify(this.aidsToNavigationRepo, never()).delete(any());
+    }
+
 }

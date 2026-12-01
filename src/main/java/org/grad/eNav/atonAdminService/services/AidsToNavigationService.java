@@ -404,6 +404,53 @@ public class AidsToNavigationService {
                 .orElseThrow(() -> new DataNotFoundException(String.format("No Aid to Navigation found for the provided ID: %d", id)));
 
         // Update the associations and aggregations links and clean up
+        this.removePeerLinks(aidsToNavigation);
+
+        // Now delete the aid to navigation
+        this.aidsToNavigationRepo.delete(aidsToNavigation);
+
+        // And return the object for AOP
+        return aidsToNavigation;
+    }
+
+    /**
+     * Delete multiple Aids to Navigation by their IDs, as a single operation.
+     * Either all the requested entries get deleted, or none of them.
+     *
+     * @param ids the IDs of the Aids to Navigation
+     * @return the deleted Aids to Navigation
+     */
+    @Transactional
+    public List<AidsToNavigation> deleteAll(Collection<BigInteger> ids) {
+        log.debug("Request to delete Aids to Navigation with IDs : {}", ids);
+
+        // Make sure all the entries exist before touching any of them
+        final List<AidsToNavigation> aidsToNavigation = new LinkedHashSet<>(ids).stream()
+                .map(id -> this.aidsToNavigationRepo.findById(id)
+                        .orElseThrow(() -> new DataNotFoundException(String.format("No Aid to Navigation found for the provided ID: %d", id))))
+                .toList();
+
+        // Clean up the links of all entries first, since some might be removed
+        // through the cascading deletion of others
+        aidsToNavigation.forEach(this::removePeerLinks);
+
+        // Now delete the entries, unless a cascade has already removed them
+        // (e.g. the equipment of a structure that is also being deleted)
+        aidsToNavigation.stream()
+                .filter(this.entityManager::contains)
+                .forEach(this.aidsToNavigationRepo::delete);
+
+        // And return the deleted objects
+        return aidsToNavigation;
+    }
+
+    /**
+     * Removes an Aid to Navigation from all the aggregations and associations
+     * it participates in, and deletes the ones that end up empty.
+     *
+     * @param aidsToNavigation the Aid to Navigation to be unlinked
+     */
+    private void removePeerLinks(AidsToNavigation aidsToNavigation) {
         aidsToNavigation.getPeerAtonAggregations().stream()
                 .peek(aggr -> aggr.getAtonAggregationBies().remove(aidsToNavigation))
                 .filter(aggr -> aggr.getAtonAggregationBies().isEmpty())
@@ -414,12 +461,6 @@ public class AidsToNavigationService {
                 .filter(asso -> asso.getAtonAssociationBies().isEmpty())
                 .map(AtonAssociation::getId)
                 .forEach(this.associationService::delete);
-
-        // Now delete the aid to navigation
-        this.aidsToNavigationRepo.delete(aidsToNavigation);
-
-        // And return the object for AOP
-        return aidsToNavigation;
     }
 
     /**

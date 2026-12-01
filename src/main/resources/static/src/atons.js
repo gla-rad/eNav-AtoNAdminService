@@ -134,8 +134,9 @@ $(() => {
         },
         columns: nodesColumnDefs,
         altEditor: true, // Enable altEditor
+        select: 'os', // Allow multiple selection through Ctrl/Cmd and Shift
         buttons: [{
-            extend: 'selected', // Bind to Selected row
+            extend: 'selectedSingle', // Only for a single selected row
             text: '<i class="fa-solid fa-map-location-dot"></i><span class="dt-button-text">Location</span>',
             titleAttr: 'View the AtoN location',
             name: 'messageGeometry', // do not change name
@@ -144,7 +145,7 @@ $(() => {
                 loadAtonGeometry(e, dt, node, config);
             }
         }, {
-            extend: 'selected', // Bind to Selected row
+            extend: 'selectedSingle', // Only for a single selected row
             text: '<i class="fa-solid fa-code"></i><span class="dt-button-text">S-201</span>',
             titleAttr: 'View the AtoN S-201 content',
             name: 'atonContent', // do not change name
@@ -153,23 +154,36 @@ $(() => {
                 loadAtonContent(e, dt, node, config);
             }
         }, {
-            extend: 'selected', // Bind to Selected row
+            extend: 'selected', // Bind to Selected row(s)
             text: '<i class="fa-solid fa-trash-can"></i><span class="dt-button-text">Delete</span>',
-            titleAttr: 'Delete the selected AtoN',
+            titleAttr: 'Delete the selected AtoNs (use Ctrl/Cmd or Shift and click to select several)',
             className: 'btn-danger-soft',
             name: 'delete' // do not change name
         }].concat(commonDatatableButtons('Aids to Navigation')),
         onDeleteRow: (datatable, selectedRows, success, error) => {
-            selectedRows.every(function(rowIdx, tableLoop, rowLoop) {
-                $.ajax({
-                    type: 'DELETE',
-                    url: `./api/atons/${this.data()["id"]}`,
-                    crossDomain: true,
-                    success: success,
-                    error: (response, status, more) => {
-                        error({"responseText" : extractErrorMessage(response)}, status, more);
+            // Delete everything through a single request, so that the affected
+            // datasets only get updated once
+            const ids = selectedRows.data().toArray().map(aton => aton.id);
+            if(ids.length === 0) {
+                return;
+            }
+            $('#deleteRowBtn').prop('disabled', true); // Don't submit twice
+            $.ajax({
+                type: 'DELETE',
+                url: `./api/atons?ids=${ids.join(',')}`,
+                crossDomain: true,
+                success: (response) => {
+                    // Step back if we just emptied the last page
+                    const page = atonMessagesTable.page.info();
+                    if(page.page > 0 && page.page === page.pages - 1 && ids.length === page.end - page.start) {
+                        atonMessagesTable.page('previous');
                     }
-                });
+                    success(response);
+                },
+                error: (response, status, more) => {
+                    $('#deleteRowBtn').prop('disabled', false);
+                    error({"responseText" : extractErrorMessage(response)}, status, more);
+                }
             });
         }
     }));

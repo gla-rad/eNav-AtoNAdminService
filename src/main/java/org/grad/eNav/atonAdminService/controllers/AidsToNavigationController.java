@@ -46,8 +46,11 @@ import org.springframework.web.bind.annotation.*;
 import java.math.BigInteger;
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -259,6 +262,44 @@ public class AidsToNavigationController {
         // And return the response
         return ResponseEntity.ok()
                 .headers(HeaderUtil.createEntityDeletionAlert("aton", aidsToNavigation.getId().toString()))
+                .build();
+    }
+
+    /**
+     * DELETE /api/atons?ids=1,2,3 : Delete multiple Aids to Navigation.
+     * <p/>
+     * All entries are deleted in a single transaction and each of the affected
+     * datasets is only updated once, after all the deletions are done.
+     *
+     * @param ids the IDs of the Aids to Navigation to be deleted
+     * @return the ResponseEntity with status 200 (OK)
+     */
+    @PreAuthorize("hasRole('ROLE_ADMIN')")
+    @DeleteMapping(produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> deleteMultipleAidsToNavigation(@RequestParam("ids") List<BigInteger> ids) {
+        log.debug("REST request to delete multiple Aids to Navigation : {}", ids);
+
+        // Delete and retrieve the aids to navigation
+        final List<AidsToNavigation> deleted = this.aidsToNavigationService.deleteAll(ids);
+
+        // Now pick up all datasets that are affected, only once each
+        final Map<UUID, S201Dataset> affectedDatasets = new LinkedHashMap<>();
+        deleted.stream()
+                .map(AidsToNavigation::getGeometry)
+                .filter(Objects::nonNull)
+                .map(g -> this.datasetService.findAll(null, g, null, null, Boolean.FALSE, Pageable.unpaged()))
+                .flatMap(Page::stream)
+                .forEach(dataset -> affectedDatasets.putIfAbsent(dataset.getUuid(), dataset));
+
+        // And update them
+        affectedDatasets.values().forEach(this.datasetService::save);
+
+        // And return the response
+        return ResponseEntity.ok()
+                .headers(HeaderUtil.createEntityDeletionAlert("aton", deleted.stream()
+                        .map(AidsToNavigation::getId)
+                        .map(BigInteger::toString)
+                        .collect(Collectors.joining(","))))
                 .build();
     }
 
