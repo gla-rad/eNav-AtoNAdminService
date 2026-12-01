@@ -106,8 +106,10 @@ public class PostGetController implements PostGetServiceInterface {
 
         // Init local variables
         Geometry jtsGeometry = null;
+        // In SECOM, page 0 requests only the pagination information, i.e. no items
+        final boolean paginationOnly = Integer.valueOf(0).equals(envelopeGetFilterObject.getPage());
         Pageable pageable = Optional.ofNullable(envelopeGetFilterObject.getPage())
-                .map(p -> PageRequest.of(p - 1, Optional.ofNullable(envelopeGetFilterObject.getPageSize()).orElse(Integer.MAX_VALUE)))
+                .map(p -> p == 0 ? PageRequest.of(0, 1) : PageRequest.of(p-1, Optional.ofNullable(envelopeGetFilterObject.getPageSize()).orElse(Integer.MAX_VALUE)))
                 .map(Pageable.class::cast)
                 .orElse(Pageable.unpaged());
         LocalDateTime validFromLdt = Optional.ofNullable(envelopeGetFilterObject.getValidFrom())
@@ -138,6 +140,7 @@ public class PostGetController implements PostGetServiceInterface {
 
         // Initialise the data response object list
         final List<DataResponseObject> dataResponseObjectList = new ArrayList<>();
+        long totalItems = 0;
 
         // We only support specifically S-201 Datasets
         if(reqDataProductType == SECOM_DataProductType.S201) {
@@ -150,8 +153,10 @@ public class PostGetController implements PostGetServiceInterface {
                 throw new ValidationException(ex.getMessage());
             }
 
+            totalItems = result.getTotalElements();
+
             // Package as S100 Datasets
-            if(reqContainerType == ContainerTypeEnum.S100_DataSet) {
+            if(!paginationOnly && reqContainerType == ContainerTypeEnum.S100_DataSet) {
                 result.stream()
                         .map(S201Dataset::getDatasetContent)
                         .filter(Objects::nonNull)
@@ -169,7 +174,7 @@ public class PostGetController implements PostGetServiceInterface {
 
             }
             // Package as S100 Exchange Sets
-            else if(reqContainerType == ContainerTypeEnum.S100_ExchangeSet) {
+            else if(!paginationOnly && reqContainerType == ContainerTypeEnum.S100_ExchangeSet) {
                 // Create and populate the data response object
                 final DataResponseObject dataResponseObject = new DataResponseObject();
                 try {
@@ -192,7 +197,7 @@ public class PostGetController implements PostGetServiceInterface {
         final GetResponseObject getResponseObject = new GetResponseObject();
         getResponseObject.setDataResponseObject(dataResponseObjectList);
         getResponseObject.setPagination(new PaginationObject(
-                dataResponseObjectList.size(),
+                paginationOnly ? Math.toIntExact(totalItems) : dataResponseObjectList.size(),
                 Optional.ofNullable(envelopeGetFilterObject.getPageSize()).orElse(Integer.MAX_VALUE)));
 
         // And final return the Get Response Object

@@ -348,6 +348,33 @@ class SecomV2ControllerTest {
     }
 
     /**
+     * Test that the SECOM Get Summary interface will only return the pagination
+     * information, without any items, when the page number is set to 0.
+     */
+    @Test
+    void testGetSummaryPageZero() {
+        doReturn(new PageImpl<>(Collections.singletonList(this.s201DataSet), Pageable.ofSize(1), 5))
+                .when(this.datasetService).findAll(any(), any(), any(), any(), any(), any());
+
+        webTestClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/api/secom" + GET_SUMMARY_INTERFACE_PATH)
+                        .queryParam("page", 0)
+                        .queryParam("pageSize", 0)
+                        .build())
+                .header(SecomRequestHeaders.MRN_HEADER, "mrn")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(GetSummaryResponseObject.class)
+                .consumeWith(response -> {
+                    GetSummaryResponseObject responseObject = response.getResponseBody();
+                    assertNotNull(responseObject);
+                    assertEquals(0, responseObject.getSummaryObject().size());
+                    assertEquals(5, responseObject.getPagination().getTotalItems());
+                });
+    }
+
+    /**
      * Test that the SECOM Get Summary interface will return an HTTP Status
      * BAD_REQUEST if one of the provided query parameters is not formatted
      * properly
@@ -546,6 +573,33 @@ class SecomV2ControllerTest {
                     // Try to parse the incoming data
                     String exchangeSetBytes = new String(Base64.getDecoder().decode(getResponseObject.getDataResponseObject().getFirst().getData()));
                     assertEquals("packagedExchangeSet", exchangeSetBytes);
+                });
+    }
+
+    /**
+     * Test that the SECOM Get interface will only return the pagination
+     * information, without any items, when the page number is set to 0.
+     */
+    @Test
+    void testGetPageZero() {
+        doReturn(new PageImpl<>(Collections.singletonList(this.s201DataSet), Pageable.ofSize(1), 5))
+                .when(this.datasetService).findAll(any(), any(), any(), any(), any(), any());
+
+        webTestClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/api/secom" + GET_INTERFACE_PATH)
+                        .queryParam("page", 0)
+                        .queryParam("pageSize", 0)
+                        .build())
+                .header(SecomRequestHeaders.MRN_HEADER, "mrn")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(GetResponseObject.class)
+                .consumeWith(response -> {
+                    GetResponseObject responseObject = response.getResponseBody();
+                    assertNotNull(responseObject);
+                    assertEquals(0, responseObject.getDataResponseObject().size());
+                    assertEquals(5, responseObject.getPagination().getTotalItems());
                 });
     }
 

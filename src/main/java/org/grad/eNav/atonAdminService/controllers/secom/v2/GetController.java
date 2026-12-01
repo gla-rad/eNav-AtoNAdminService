@@ -108,16 +108,16 @@ public class GetController implements GetServiceInterface {
      */
     @Tag(name = "SECOM")
     @Transactional
-    public ResponseEntity<GetResponseObject> get(@RequestParam(name = "dataReference", required = false) @Parameter(schema = @Schema(implementation = String.class, pattern = "^[{(]?[0-9a-fA-F]{8}[-]?[0-9a-fA-F]{4}[-]?[0-9a-fA-F]{4}[-]?[0-9a-fA-F]{4}[-]?[0-9a-fA-F]{12}[)}]?$")) UUID dataReference,
-                                                @RequestParam(name = "containerType", required = false) @Parameter(schema = @Schema(description = "Data Type requested")) ContainerTypeEnum containerType,
-                                                @RequestParam(name = "dataProductType", required = false) @Parameter(schema = @Schema(description = "Data product type name See: https://registry.iho.int/productspec/list.do (column 'Product ID')")) SECOM_DataProductType dataProductType,
-                                                @RequestParam(name = "productVersion", required = false) @Parameter(schema = @Schema(description = "S-100 based Product specification version")) String productVersion,
-                                                @RequestParam(name = "geometry", required = false) @Parameter(schema = @Schema(description = "Geometry condition for geo-located information objects as WKT LineString or Polygon")) String geometry,
-                                                @RequestParam(name = "unlocode", required = false) @Parameter(schema = @Schema(description = "See UN web page")) @Pattern(regexp = "^[a-zA-Z]{2}[a-zA-Z2-9]{3}") String unlocode,
-                                                @RequestParam(name = "validFrom", required = false) @Parameter(schema = @Schema(implementation = String.class, description = "Time related to validity period start for information object")) Instant validFrom,
-                                                @RequestParam(name = "validTo", required = false) @Parameter(schema = @Schema(implementation = String.class, description = "Time related to validity period end for information object")) Instant validTo,
-                                                @RequestParam(name = "page", required = false) @Min(1) @Parameter(schema = @Schema(implementation = Integer.class, description = "Requested pagination page. Must be a positive integer >= 0..", defaultValue = "0")) Integer page,
-                                                @RequestParam(name = "pageSize", required = false) @Min(0) @Parameter(schema = @Schema(implementation = Integer.class, description = "Requested pagination page size. Must be a positive integer >= 0.", defaultValue = "100")) Integer pageSize) {
+    public ResponseEntity<GetResponseObject> get(@RequestParam(value = "dataReference", required = false) @Parameter(schema = @Schema(implementation = String.class, pattern = "^[{(]?[0-9a-fA-F]{8}[-]?[0-9a-fA-F]{4}[-]?[0-9a-fA-F]{4}[-]?[0-9a-fA-F]{4}[-]?[0-9a-fA-F]{12}[)}]?$")) UUID dataReference,
+                                                 @RequestParam(value = "containerType", required = false) @Parameter(schema = @Schema(description = "Data Type requested")) ContainerTypeEnum containerType,
+                                                 @RequestParam(value = "dataProductType", required = false) @Parameter(schema = @Schema(description = "Data product type name See: https://registry.iho.int/productspec/list.do (column 'Product ID')")) SECOM_DataProductType dataProductType,
+                                                 @RequestParam(value = "productVersion", required = false) @Parameter(schema = @Schema(description = "S-100 based Product specification version")) String productVersion,
+                                                 @RequestParam(value = "geometry", required = false) @Parameter(schema = @Schema(description = "Geometry condition for geo-located information objects as WKT LineString or Polygon", example = "POLYGON ((30 10, 40 40, 20 40, 10 20, 30 10))")) String geometry,
+                                                 @RequestParam(value = "unlocode", required = false) @Parameter(schema = @Schema(description = "See UN web page", example = "SEGOT")) @Pattern(regexp = "[a-zA-Z]{2} ?[a-zA-Z2-9]{3}") String unlocode,
+                                                 @RequestParam(value = "validFrom", required = false) @Parameter(schema = @Schema(implementation = String.class, description = "Time related to validity period start for information object", example = "2026-01-01T00:00:00Z")) Instant validFrom,
+                                                 @RequestParam(value = "validTo", required = false) @Parameter(schema = @Schema(implementation = String.class, description = "Time related to validity period end for information object", example = "2026-12-31T00:00:00Z")) Instant validTo,
+                                                 @RequestParam(value = "page", required = false) @Min(0) @Parameter(schema = @Schema(implementation = Integer.class, description = "Requested pagination page. Must be an integer >= 0. If set to 0, no items are returned, only the pagination information.", defaultValue = "1")) Integer page,
+                                                 @RequestParam(value = "pageSize", required = false) @Min(0) @Parameter(schema = @Schema(implementation = Integer.class, description = "Requested pagination page size. Must be a positive integer >= 0.", defaultValue = "100")) Integer pageSize) {
         log.debug("SECOM request to get page of Dataset");
         Optional.ofNullable(dataReference).ifPresent(v -> log.debug("Data Reference specified as: {}", dataReference));
         Optional.ofNullable(containerType).ifPresent(v -> log.debug("Container Type specified as: {}", containerType));
@@ -129,8 +129,10 @@ public class GetController implements GetServiceInterface {
 
         // Init local variables
         Geometry jtsGeometry = null;
+        // In SECOM, page 0 requests only the pagination information, i.e. no items
+        final boolean paginationOnly = Integer.valueOf(0).equals(page);
         Pageable pageable = Optional.ofNullable(page)
-                .map(p -> PageRequest.of(p - 1, Optional.ofNullable(pageSize).orElse(Integer.MAX_VALUE)))
+                .map(p -> p == 0 ? PageRequest.of(0, 1) : PageRequest.of(p-1, Optional.ofNullable(pageSize).orElse(Integer.MAX_VALUE)))
                 .map(Pageable.class::cast)
                 .orElse(Pageable.unpaged());
         LocalDateTime validFromLdt = Optional.ofNullable(validFrom)
@@ -161,6 +163,7 @@ public class GetController implements GetServiceInterface {
 
         // Initialise the data response object list
         final List<DataResponseObject> dataResponseObjectList = new ArrayList<>();
+        long totalItems = 0;
 
         // We only support specifically S-201 Datasets
         if(reqDataProductType == SECOM_DataProductType.S201) {
@@ -173,8 +176,10 @@ public class GetController implements GetServiceInterface {
                 throw new ValidationException(ex.getMessage());
             }
 
+            totalItems = result.getTotalElements();
+
             // Package as S100 Datasets
-            if(reqContainerType == ContainerTypeEnum.S100_DataSet) {
+            if(!paginationOnly && reqContainerType == ContainerTypeEnum.S100_DataSet) {
                 result.stream()
                         .map(S201Dataset::getDatasetContent)
                         .filter(Objects::nonNull)
@@ -192,7 +197,7 @@ public class GetController implements GetServiceInterface {
 
             }
             // Package as S100 Exchange Sets
-            else if(reqContainerType == ContainerTypeEnum.S100_ExchangeSet) {
+            else if(!paginationOnly && reqContainerType == ContainerTypeEnum.S100_ExchangeSet) {
                 // Create and populate the data response object
                 final DataResponseObject dataResponseObject = new DataResponseObject();
                 try {
@@ -215,7 +220,7 @@ public class GetController implements GetServiceInterface {
         final GetResponseObject getResponseObject = new GetResponseObject();
         getResponseObject.setDataResponseObject(dataResponseObjectList);
         getResponseObject.setPagination(new PaginationObject(
-                dataResponseObjectList.size(),
+                paginationOnly ? Math.toIntExact(totalItems) : dataResponseObjectList.size(),
                 Optional.ofNullable(pageSize).orElse(Integer.MAX_VALUE)));
 
         // And final return the Get Response Object
