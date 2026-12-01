@@ -17,7 +17,6 @@
 package org.grad.eNav.atonAdminService.utils;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonPrimitive;
 import org.hibernate.search.backend.elasticsearch.ElasticsearchExtension;
 import org.hibernate.search.mapper.pojo.bridge.ValueBridge;
 import org.hibernate.search.mapper.pojo.bridge.binding.ValueBindingContext;
@@ -27,9 +26,7 @@ import org.hibernate.search.mapper.pojo.bridge.runtime.ValueBridgeToIndexedValue
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.io.ParseException;
 import org.locationtech.jts.io.WKTReader;
-import org.locationtech.jts.io.WKTWriter;
-
-import java.util.Optional;
+import org.locationtech.jts.io.geojson.GeoJsonReader;
 
 /**
  * The Hibernate Search Geometry Value Binder.
@@ -40,10 +37,8 @@ import java.util.Optional;
  * <p>
  * The geometries are indexed into a native Elasticsearch
  * <a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/geo-shape.html">geo_shape</a>
- * field, using their Well-Known-Text (WKT) representation. Elasticsearch accepts
- * WKT for both the indexing and the querying of geo_shape fields, which makes it
- * an easy and lossless way to map the JTS geometries. The geo-spatial queries can
- * then be constructed through the {@link GeometryUtils} utility.
+ * field, using their GeoJSON representation. The geo-spatial queries can then be
+ * constructed through the {@link GeometryUtils} utility.
  *
  * @author Nikolaos Vastardis (email: Nikolaos.Vastardis@gla-rad.org)
  */
@@ -52,7 +47,7 @@ public class GeometryBinder implements ValueBinder {
     /**
      * The main binding operation where the geometry value bridge is used and
      * the geometry objects are indexed as a native Elasticsearch geo_shape
-     * field, using their WKT representation.
+     * field, using their GeoJSON representation.
      *
      * @param context    The value binding context.
      */
@@ -70,35 +65,28 @@ public class GeometryBinder implements ValueBinder {
 
     /**
      * The private Geometry Value Bridge that translates the JTS geometries into
-     * their WKT representation, wrapped into a JSON primitive so that it can be
+     * their GeoJSON representation, so that it can be
      * indexed into a native Elasticsearch geo_shape field.
      */
     private static class GeometryValueBridge implements ValueBridge<Geometry, JsonElement> {
         @Override
         public JsonElement toIndexedValue(Geometry value, ValueBridgeToIndexedValueContext context) {
-            return Optional.ofNullable(value)
-                    .map(g -> new WKTWriter().write(g))
-                    .<JsonElement>map(JsonPrimitive::new)
-                    .orElse(null);
+            return GeometryUtils.toGeoJson(value);
         }
 
         @Override
         public Geometry fromIndexedValue(JsonElement value, ValueBridgeFromIndexedValueContext context) {
             // The geo_shape field is not projectable, so this is mostly a
             // best-effort reconstruction kept for type consistency.
+            // Documents indexed by older versions still contain WKT.
+            if(value == null || value.isJsonNull()) {
+                return null;
+            }
             try {
-                return Optional.ofNullable(value)
-                        .filter(JsonElement::isJsonPrimitive)
-                        .map(JsonElement::getAsString)
-                        .map(wkt -> {
-                            try {
-                                return new WKTReader().read(wkt);
-                            } catch (ParseException ex) {
-                                throw new IllegalArgumentException(ex);
-                            }
-                        })
-                        .orElse(null);
-            } catch (IllegalArgumentException ex) {
+                return value.isJsonPrimitive() ?
+                        new WKTReader().read(value.getAsString()) :
+                        new GeoJsonReader().read(value.toString());
+            } catch (ParseException | IllegalArgumentException ex) {
                 return null;
             }
         }

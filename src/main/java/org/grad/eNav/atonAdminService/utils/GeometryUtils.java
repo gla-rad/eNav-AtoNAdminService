@@ -17,8 +17,9 @@
 package org.grad.eNav.atonAdminService.utils;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.locationtech.jts.geom.Geometry;
-import org.locationtech.jts.io.WKTWriter;
+import org.locationtech.jts.io.geojson.GeoJsonWriter;
 
 import java.util.Optional;
 
@@ -33,17 +34,23 @@ import java.util.Optional;
 public class GeometryUtils {
 
     /**
-     * Translates the provided JTS geometry into its Well-Known-Text (WKT)
-     * representation, which is directly understood by the Elasticsearch
-     * geo_shape fields and queries.
+     * Translates the provided JTS geometry into its GeoJSON representation,
+     * to be used by the Elasticsearch geo_shape fields and queries. GeoJSON is
+     * preferred over WKT, as JTS writes multi-points with each point wrapped in
+     * its own parentheses, i.e. MULTIPOINT ((x y), (x y)), which the
+     * Elasticsearch WKT parser does not reliably accept.
      *
      * @param geometry the geometry to be translated
-     * @return the WKT representation of the geometry, or null if not provided
+     * @return the GeoJSON of the geometry, or null if not provided or empty
      */
-    public static String toWkt(Geometry geometry) {
-        return Optional.ofNullable(geometry)
-                .map(g -> new WKTWriter().write(g))
-                .orElse(null);
+    public static JsonObject toGeoJson(Geometry geometry) {
+        if(geometry == null || geometry.isEmpty()) {
+            return null;
+        }
+        final GeoJsonWriter writer = new GeoJsonWriter();
+        writer.setEncodeCRS(false);
+        writer.setForceCCW(true);
+        return JsonParser.parseString(writer.write(geometry)).getAsJsonObject();
     }
 
     /**
@@ -52,26 +59,30 @@ public class GeometryUtils {
      * query that matches all the documents whose geometry, indexed under the
      * provided field, intersects with the provided geometry. The result can be
      * fed directly to the Hibernate Search Elasticsearch extension through the
-     * {@code fromJson} predicate.
+     * {@code fromJson} predicate. An empty geometry intersects with nothing so
+     * it results in a match_none query.
      *
      * @param fieldName the name of the indexed geo_shape field
      * @param geometry  the geometry that the results should intersect with
-     * @return the geo_shape query as a JSON object, or null if no geometry is provided
+     * @return the query as a JSON object, or null if no geometry is provided
      */
     public static JsonObject geoShapeIntersectsQuery(String fieldName, Geometry geometry) {
-        return Optional.ofNullable(geometry)
-                .map(GeometryUtils::toWkt)
-                .map(wkt -> {
-                    final JsonObject shape = new JsonObject();
-                    shape.addProperty("shape", wkt);
-                    shape.addProperty("relation", "intersects");
-                    final JsonObject field = new JsonObject();
-                    field.add(fieldName, shape);
-                    final JsonObject query = new JsonObject();
-                    query.add("geo_shape", field);
-                    return query;
-                })
-                .orElse(null);
+        if(geometry == null) {
+            return null;
+        }
+        final JsonObject query = new JsonObject();
+        final JsonObject geoJson = toGeoJson(geometry);
+        if(geoJson == null) {
+            query.add("match_none", new JsonObject());
+            return query;
+        }
+        final JsonObject shape = new JsonObject();
+        shape.add("shape", geoJson);
+        shape.addProperty("relation", "intersects");
+        final JsonObject field = new JsonObject();
+        field.add(fieldName, shape);
+        query.add("geo_shape", field);
+        return query;
     }
 
     /**
